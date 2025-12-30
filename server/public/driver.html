@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+  <title>Driver Control</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <style>
+    .controls-wrapper {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .throttle-controls,
+    .steering-controls {
+      flex: 1;
+      display: flex;
+      gap: 15px;
+      padding: 20px 0;
+    }
+    .throttle-controls {
+      flex-direction: column;
+    }
+    .throttle-controls.hidden,
+    .steering-controls.hidden {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="controller-container">
+    <div class="controller-header">
+      <h1 id="role-title">THROTTLE</h1>
+      <div class="connection-status" id="status">Connecting...</div>
+    </div>
+
+    <div class="controls-wrapper">
+      <!-- Throttle controls -->
+      <div class="throttle-controls" id="throttle-controls">
+        <button class="control-btn forward" id="forward-btn">
+          <span class="arrow">▲</span>
+        </button>
+        <button class="control-btn backward" id="backward-btn">
+          <span class="arrow">▼</span>
+        </button>
+      </div>
+
+      <!-- Steering controls -->
+      <div class="steering-controls hidden" id="steering-controls">
+        <button class="control-btn left" id="left-btn">
+          <span class="arrow">◀</span>
+        </button>
+        <button class="control-btn right" id="right-btn">
+          <span class="arrow">▶</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="feedback-bar">
+      <div class="center-line"></div>
+      <div class="feedback-indicator" id="feedback"></div>
+    </div>
+  </div>
+
+  <script>
+    // DOM elements
+    const roleTitle = document.getElementById('role-title');
+    const status = document.getElementById('status');
+    const throttleControls = document.getElementById('throttle-controls');
+    const steeringControls = document.getElementById('steering-controls');
+    const forwardBtn = document.getElementById('forward-btn');
+    const backwardBtn = document.getElementById('backward-btn');
+    const leftBtn = document.getElementById('left-btn');
+    const rightBtn = document.getElementById('right-btn');
+    const feedback = document.getElementById('feedback');
+
+    // State
+    let currentRole = sessionStorage.getItem('role');
+    let ws = null;
+    let reconnectAttempts = 0;
+    const maxReconnectAttempts = 5;
+
+    // Check we came from the lobby
+    if (!currentRole || (currentRole !== 'throttle' && currentRole !== 'steering')) {
+      window.location.href = '/';
+    }
+
+    // Update UI based on role
+    function updateRoleUI() {
+      if (currentRole === 'throttle') {
+        roleTitle.textContent = '⬆️⬇️ THROTTLE';
+        throttleControls.classList.remove('hidden');
+        steeringControls.classList.add('hidden');
+        feedback.classList.remove('steering');
+        feedback.classList.add('throttle');
+      } else {
+        roleTitle.textContent = '⬅️➡️ STEERING';
+        throttleControls.classList.add('hidden');
+        steeringControls.classList.remove('hidden');
+        feedback.classList.remove('throttle');
+        feedback.classList.add('steering');
+      }
+      feedback.style.left = '50%';
+    }
+
+    // Initialize UI
+    updateRoleUI();
+
+    // WebSocket connection with auto-reconnect
+    function connect() {
+      const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${wsProtocol}//${location.host}`);
+
+      ws.onopen = () => {
+        reconnectAttempts = 0;
+        ws.send(JSON.stringify({ type: 'join', role: currentRole }));
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        switch (msg.type) {
+          case 'join-success':
+            status.textContent = 'Connected';
+            status.classList.remove('disconnected');
+            // Server may have updated our role if we reconnected after a swap
+            if (msg.role && msg.role !== currentRole) {
+              currentRole = msg.role;
+              sessionStorage.setItem('role', currentRole);
+              updateRoleUI();
+            }
+            break;
+
+          case 'join-error':
+            // Role might be taken by us on another socket - try the other role
+            if (msg.message.includes('already taken')) {
+              // Redirect to lobby to pick again
+              sessionStorage.removeItem('role');
+              window.location.href = '/';
+            } else {
+              status.textContent = msg.message;
+              status.classList.add('disconnected');
+            }
+            break;
+
+          case 'swap-complete':
+            // Always update to the new role from server
+            if (msg.newRole) {
+              currentRole = msg.newRole;
+              sessionStorage.setItem('role', currentRole);
+              updateRoleUI();
+            }
+            break;
+
+          case 'car-disconnected':
+            status.textContent = 'Car disconnected';
+            status.classList.add('disconnected');
+            break;
+        }
+      };
+
+      ws.onclose = () => {
+        status.textContent = 'Reconnecting...';
+        status.classList.add('disconnected');
+
+        // Auto-reconnect with backoff
+        if (reconnectAttempts < maxReconnectAttempts) {
+          reconnectAttempts++;
+          setTimeout(connect, 1000 * reconnectAttempts);
+        } else {
+          status.textContent = 'Disconnected';
+        }
+      };
+
+      ws.onerror = () => {
+        // onclose will be called after this
+      };
+    }
+
+    // Start connection
+    connect();
+
+    // Input sending functions
+    function sendInput(value) {
+      if (!ws || ws.readyState !== 1) return;
+
+      const type = currentRole === 'throttle' ? 'throttle-input' : 'steering-input';
+      ws.send(JSON.stringify({ type, value }));
+
+      // Update feedback indicator
+      const position = 50 + (value * 40);
+      feedback.style.left = position + '%';
+    }
+
+    // Throttle button handlers
+    function handleForwardStart(e) {
+      e.preventDefault();
+      forwardBtn.classList.add('active');
+      sendInput(1);
+    }
+    function handleForwardEnd(e) {
+      e.preventDefault();
+      forwardBtn.classList.remove('active');
+      sendInput(0);
+    }
+    function handleBackwardStart(e) {
+      e.preventDefault();
+      backwardBtn.classList.add('active');
+      sendInput(-1);
+    }
+    function handleBackwardEnd(e) {
+      e.preventDefault();
+      backwardBtn.classList.remove('active');
+      sendInput(0);
+    }
+
+    // Steering button handlers
+    function handleLeftStart(e) {
+      e.preventDefault();
+      leftBtn.classList.add('active');
+      sendInput(-1);
+    }
+    function handleLeftEnd(e) {
+      e.preventDefault();
+      leftBtn.classList.remove('active');
+      sendInput(0);
+    }
+    function handleRightStart(e) {
+      e.preventDefault();
+      rightBtn.classList.add('active');
+      sendInput(1);
+    }
+    function handleRightEnd(e) {
+      e.preventDefault();
+      rightBtn.classList.remove('active');
+      sendInput(0);
+    }
+
+    // Forward button events
+    forwardBtn.addEventListener('touchstart', handleForwardStart);
+    forwardBtn.addEventListener('touchend', handleForwardEnd);
+    forwardBtn.addEventListener('touchcancel', handleForwardEnd);
+    forwardBtn.addEventListener('mousedown', handleForwardStart);
+    forwardBtn.addEventListener('mouseup', handleForwardEnd);
+    forwardBtn.addEventListener('mouseleave', handleForwardEnd);
+
+    // Backward button events
+    backwardBtn.addEventListener('touchstart', handleBackwardStart);
+    backwardBtn.addEventListener('touchend', handleBackwardEnd);
+    backwardBtn.addEventListener('touchcancel', handleBackwardEnd);
+    backwardBtn.addEventListener('mousedown', handleBackwardStart);
+    backwardBtn.addEventListener('mouseup', handleBackwardEnd);
+    backwardBtn.addEventListener('mouseleave', handleBackwardEnd);
+
+    // Left button events
+    leftBtn.addEventListener('touchstart', handleLeftStart);
+    leftBtn.addEventListener('touchend', handleLeftEnd);
+    leftBtn.addEventListener('touchcancel', handleLeftEnd);
+    leftBtn.addEventListener('mousedown', handleLeftStart);
+    leftBtn.addEventListener('mouseup', handleLeftEnd);
+    leftBtn.addEventListener('mouseleave', handleLeftEnd);
+
+    // Right button events
+    rightBtn.addEventListener('touchstart', handleRightStart);
+    rightBtn.addEventListener('touchend', handleRightEnd);
+    rightBtn.addEventListener('touchcancel', handleRightEnd);
+    rightBtn.addEventListener('mousedown', handleRightStart);
+    rightBtn.addEventListener('mouseup', handleRightEnd);
+    rightBtn.addEventListener('mouseleave', handleRightEnd);
+
+    // Prevent scrolling/zooming on touch
+    document.body.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  </script>
+</body>
+</html>

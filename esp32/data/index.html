@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+  <title>RaceCar Dashboard</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="lobby-container">
+    <div class="logo">🏎️</div>
+    <h1>Split-Control Racecar</h1>
+
+    <p style="color: #888; margin-bottom: 30px; text-align: center;">Pick your role to join!</p>
+
+    <div class="role-selection" style="flex-direction: column; max-width: 280px;">
+      <button class="role-btn throttle" id="throttle-btn" data-role="throttle">
+        ⬆️⬇️ THROTTLE
+        <span class="role-status" id="throttle-status"></span>
+      </button>
+      <button class="role-btn steering" id="steering-btn" data-role="steering">
+        ⬅️➡️ STEERING
+        <span class="role-status" id="steering-status"></span>
+      </button>
+    </div>
+
+    <div class="action-buttons" id="action-buttons">
+      <button class="swap-btn" id="swap-btn" disabled>🔄 SWAP (3)</button>
+      <button class="reset-btn hidden" id="reset-btn">🔁 RESET</button>
+    </div>
+
+    <div class="error-message" id="error-message"></div>
+  </div>
+
+  <style>
+    .role-selection {
+      gap: 20px;
+    }
+    .role-btn {
+      padding: 30px 20px;
+      font-size: 1.3rem;
+      position: relative;
+    }
+    .role-status {
+      display: block;
+      font-size: 0.8rem;
+      margin-top: 8px;
+      font-weight: normal;
+    }
+    .role-btn.taken {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .role-btn.taken .role-status {
+      color: #ff6b6b;
+    }
+    .role-btn:not(.taken) .role-status {
+      color: #4ecca3;
+    }
+    .action-buttons {
+      margin-top: 30px;
+      display: flex;
+      gap: 15px;
+    }
+    .swap-btn, .reset-btn {
+      padding: 15px 25px;
+      font-size: 1rem;
+      font-weight: bold;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .swap-btn {
+      border: 2px solid #9b59b6;
+      background: #16213e;
+      color: #9b59b6;
+    }
+    .swap-btn:active:not(:disabled) {
+      background: #9b59b6;
+      color: #1a1a2e;
+    }
+    .swap-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+      border-color: #555;
+      color: #555;
+    }
+    .swap-btn.hidden {
+      display: none;
+    }
+    .reset-btn {
+      border: 2px solid #e74c3c;
+      background: #16213e;
+      color: #e74c3c;
+    }
+    .reset-btn:active {
+      background: #e74c3c;
+      color: #1a1a2e;
+    }
+    .reset-btn.hidden {
+      display: none;
+    }
+  </style>
+
+  <script>
+    const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${wsProtocol}//${location.host}/ws`);
+
+    const throttleBtn = document.getElementById('throttle-btn');
+    const steeringBtn = document.getElementById('steering-btn');
+    const throttleStatus = document.getElementById('throttle-status');
+    const steeringStatus = document.getElementById('steering-status');
+    const errorMessage = document.getElementById('error-message');
+    const swapBtn = document.getElementById('swap-btn');
+    const resetBtn = document.getElementById('reset-btn');
+
+    let throttleTaken = false;
+    let steeringTaken = false;
+    let swapsLeft = 3;
+
+    function updateUI() {
+      throttleBtn.classList.toggle('taken', throttleTaken);
+      steeringBtn.classList.toggle('taken', steeringTaken);
+      throttleBtn.disabled = throttleTaken;
+      steeringBtn.disabled = steeringTaken;
+      throttleStatus.textContent = throttleTaken ? '(taken)' : '(available)';
+      steeringStatus.textContent = steeringTaken ? '(taken)' : '(available)';
+
+      // Show swap only when both drivers connected, otherwise show reset
+      const bothConnected = throttleTaken && steeringTaken;
+      if (bothConnected) {
+        swapBtn.classList.remove('hidden');
+        resetBtn.classList.add('hidden');
+        swapBtn.disabled = swapsLeft <= 0;
+        swapBtn.textContent = `🔄 SWAP (${swapsLeft})`;
+      } else {
+        swapBtn.classList.add('hidden');
+        resetBtn.classList.remove('hidden');
+      }
+    }
+
+    // Handle role selection
+    throttleBtn.addEventListener('click', () => {
+      if (!throttleTaken) {
+        ws.send(JSON.stringify({ type: 'join', role: 'throttle' }));
+      }
+    });
+
+    steeringBtn.addEventListener('click', () => {
+      if (!steeringTaken) {
+        ws.send(JSON.stringify({ type: 'join', role: 'steering' }));
+      }
+    });
+
+    // Swap button handler
+    swapBtn.addEventListener('click', () => {
+      if (throttleTaken && steeringTaken && swapsLeft > 0) {
+        ws.send(JSON.stringify({ type: 'swap-request' }));
+      }
+    });
+
+    // Reset button handler
+    resetBtn.addEventListener('click', () => {
+      ws.send(JSON.stringify({ type: 'reset-request' }));
+    });
+
+    // Handle WebSocket messages
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+
+      switch (msg.type) {
+        case 'join-success':
+          sessionStorage.setItem('role', msg.role);
+          window.location.href = '/driver.html';
+          break;
+
+        case 'join-error':
+          errorMessage.textContent = msg.message;
+          break;
+
+        case 'player-status':
+          throttleTaken = msg.throttleConnected;
+          steeringTaken = msg.steeringConnected;
+          updateUI();
+          break;
+
+        case 'swap-complete':
+          swapsLeft = msg.swapsLeft;
+          updateUI();
+          break;
+
+        case 'swap-error':
+          errorMessage.textContent = msg.message;
+          setTimeout(() => { errorMessage.textContent = ''; }, 2000);
+          break;
+
+        case 'reset':
+          // Reset local state
+          swapsLeft = 3;
+          updateUI();
+          break;
+      }
+    };
+
+    ws.onopen = () => {
+      updateUI();
+    };
+  </script>
+</body>
+</html>

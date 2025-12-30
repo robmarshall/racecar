@@ -1,0 +1,15 @@
+{
+  "name": "racecar-simulator",
+  "version": "1.0.0",
+  "description": "Split-control RC car simulator - test the concept before hardware arrives",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.7.2",
+    "ws": "^8.18.3"
+  }
+}
